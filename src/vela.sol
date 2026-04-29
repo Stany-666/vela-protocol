@@ -24,7 +24,7 @@ interface AggregatorV3Interface {
         );
 }
 
-contract VelaV2 is ERC4626, ReentrancyGuard {
+contract Vela is ERC4626, ReentrancyGuard {
     receive() external payable {
         if (msg.sender != address(weth)) revert ETHTransferFailed();
     }

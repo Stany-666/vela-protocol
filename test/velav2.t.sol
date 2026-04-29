@@ -2,14 +2,14 @@
 pragma solidity ^0.8.20;
 
 import "forge-std/Test.sol";
-import "../src/version2.sol";
+import "../src/vela.sol";
 import "./mocks/MockUSDC.sol";
 import "./mocks/MockWETH.sol";
 import "./mocks/MockAggregatorV3.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 contract version2Test is Test {
-    VelaV2 vela;
+    Vela vela;
     MockUSDC usdc;
     MockWETH weth;
     MockAggregatorV3 feed;
@@ -25,7 +25,7 @@ contract version2Test is Test {
         // 所以我们直接喂 2000e18
         feed = new MockAggregatorV3(int256(2000e8));
 
-        vela = new VelaV2(
+        vela = new Vela(
             IWETH(address(weth)),
             IERC20(address(usdc)),
             address(feed)
@@ -55,7 +55,7 @@ contract version2Test is Test {
 
     function test_DepositETH_Revert_WhenAmountIsZero() external {
         vm.prank(alice);
-        vm.expectRevert(VelaV2.AmountMustBeGreaterThanZero.selector);
+        vm.expectRevert(Vela.AmountMustBeGreaterThanZero.selector);
         vela.depositETH{value: 0 ether}();
     }
 
@@ -96,7 +96,7 @@ contract version2Test is Test {
 
         vela.depositETH{value: 10 ether}();
 
-        vm.expectRevert(VelaV2.AmountMustBeGreaterThanZero.selector);
+        vm.expectRevert(Vela.AmountMustBeGreaterThanZero.selector);
         vela.borrow(0);
 
         vm.stopPrank();
@@ -106,7 +106,7 @@ contract version2Test is Test {
         vm.startPrank(alice);
 
         vela.depositETH{value: 10 ether}();
-        vm.expectRevert(VelaV2.Beyondthesafetyline.selector);
+        vm.expectRevert(Vela.Beyondthesafetyline.selector);
         vela.borrow(15_000e6 + 1);
 
         vm.stopPrank();
@@ -135,7 +135,7 @@ contract version2Test is Test {
         vm.warp(5000);
         feed.setStale(block.timestamp - 3601);
 
-        vm.expectRevert(VelaV2.StalePrice.selector);
+        vm.expectRevert(Vela.StalePrice.selector);
         vela.borrow(1e6);
 
         vm.stopPrank();
@@ -148,7 +148,7 @@ contract version2Test is Test {
 
         feed.setAnswer(0);
 
-        vm.expectRevert(VelaV2.InvalidPrice.selector);
+        vm.expectRevert(Vela.InvalidPrice.selector);
         vela.borrow(1e6);
 
         vm.stopPrank();
@@ -178,7 +178,7 @@ contract version2Test is Test {
         vela.depositETH{value: 10 ether}();
         vela.borrow(10_000e6);
 
-        vm.expectRevert(VelaV2.AmountMustBeGreaterThanZero.selector);
+        vm.expectRevert(Vela.AmountMustBeGreaterThanZero.selector);
         vela.repay(0);
 
         vm.stopPrank();
@@ -227,7 +227,7 @@ contract version2Test is Test {
 
     function test_RedeemETH_Revert_WhenAmountIsZero() external {
         vm.prank(alice);
-        vm.expectRevert(VelaV2.AmountMustBeGreaterThanZero.selector);
+        vm.expectRevert(Vela.AmountMustBeGreaterThanZero.selector);
         vela.redeemETH(0);
     }
 
@@ -273,7 +273,7 @@ contract version2Test is Test {
 
     function test_Liquidate_Revert_WhenUserHasNoDebt() external {
         vm.prank(bob);
-        vm.expectRevert(VelaV2.NoDebtToLiquidate.selector);
+        vm.expectRevert(Vela.NoDebtToLiquidate.selector);
         vela.liquidate(alice);
     }
 
