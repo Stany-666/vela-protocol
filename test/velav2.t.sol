@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+import "forge-std/Test.sol";
+import "../src/version2.sol";
+import "./mocks/MockUSDC.sol";
+import "./mocks/MockWETH.sol";
+import "./mocks/MockAggregatorV3.sol";
+import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+
+contract version2Test is Test {
+    VelaV2 vela;
+    MockUSDC usdc;
+    MockWETH weth;
+    MockAggregatorV3 feed;
+
+    address alice = makeAddr("alice");
+    address bob = makeAddr("bob"); // liquidator
+
+    function setUp() public {
+        usdc = new MockUSDC();
+        weth = new MockWETH();
+
+        // 价格：ETH/USD = 2000（注意：你合约把 answer 当成“已经是 WAD”来用）
+        // 所以我们直接喂 2000e18
+        feed = new MockAggregatorV3(int256(2000e8));
+
+        vela = new VelaV2(
+            IWETH(address(weth)),
+            IERC20(address(usdc)),
+            address(feed)
+        );
+
+        // 给合约准备放贷资金（否则 borrow 会因为合约没 USDC revert）
+        usdc.mint(address(vela), 1_000_000e6); // 100万 USDC
+
+        // 给 alice / bob 一些 ETH
+        vm.deal(alice, 100 ether);
+        vm.deal(bob, 100 ether);
+
+        // 给 bob 一些 USDC 用于清算时 transferFrom
+        usdc.mint(bob, 1_000_000e6);
+        vm.prank(bob);
+        usdc.approve(address(vela), type(uint256).max);
+    }
+
+    function test_depositETH_HappyPath() external {
+        vm.startPrank(alice);
+        uint256 shares = vela.depositETH{value: 10 ether}();
+        assertEq(shares, 10 ether);
+        assertEq(vela.balanceOf(alice), 10 ether);
+        assertEq(vela.convertToAssets(shares), 10 ether);
+        vm.stopPrank();
+    }
+
+    function test_DepositETH_Revert_WhenAmountIsZero() external {
+        vm.prank(alice);
+        vm.expectRevert(VelaV2.AmountMustBeGreaterThanZero.selector);
+        vela.depositETH{value: 0 ether}();
+    }
+
+    function test_DepositETH_MultipleDeposits() external {
+        vm.startPrank(alice);
+
+        uint256 shares1 = vela.depositETH{value: 10 ether}();
+        assertEq(shares1, 10 ether);
+        assertEq(vela.balanceOf(alice), 10 ether);
+        assertEq(vela.convertToAssets(vela.balanceOf(alice)), 10 ether);
+
+        uint256 shares2 = vela.depositETH{value: 20 ether}();
+        assertEq(shares2, 20 ether);
+        assertEq(vela.balanceOf(alice), 30 ether);
+        assertEq(vela.convertToAssets(vela.balanceOf(alice)), 30 ether);
+        assertEq(weth.balanceOf(address(vela)), 30 ether);
+
+        vm.stopPrank();
+    }
+
+    function test_Borrow_HappyPath() external {
+        vm.startPrank(alice);
+
+        vela.depositETH{value: 10 ether}();
+        vela.borrow(10_000e6);
+
+        assertEq(usdc.balanceOf(alice), 10_000e6);
+        assertGt(vela.debtShares(alice), 0);
+        assertGt(vela.totalDebtShares(), 0);
+        assertEq(vela.debtShares(alice), 10_000e18);
+        assertEq(vela.totalDebtShares(), 10_000e18);
+
+        vm.stopPrank();
+    }
+
+    function test_Borrow_Revert_WhenAmountIsZero() external {
+        vm.startPrank(alice);
+
+        vela.depositETH{value: 10 ether}();
+
+        vm.expectRevert(VelaV2.AmountMustBeGreaterThanZero.selector);
+        vela.borrow(0);
+
+        vm.stopPrank();
+    }
+
+    function test_Borrow_Revert_WhenBeyondMaxLTV() external {
+        vm.startPrank(alice);
+
+        vela.depositETH{value: 10 ether}();
+        vm.expectRevert(VelaV2.Beyondthesafetyline.selector);
+        vela.borrow(15_000e6 + 1);
+
+        vm.stopPrank();
+    }
+
+    function test_Borrow_Boundary_MaxBorrow_Success() external {
+        vm.startPrank(alice);
+
+        vela.depositETH{value: 10 ether}();
+        vela.borrow(15_000e6);
+
+        assertEq(usdc.balanceOf(alice), 15_000e6);
+        assertGt(vela.debtShares(alice), 0);
+        assertGt(vela.totalDebtShares(), 0);
+        assertEq(vela.debtShares(alice), 15_000e18);
+        assertEq(vela.totalDebtShares(), 15_000e18);
+
+        vm.stopPrank();
+    }
+
+    function test_Borrow_Revert_WhenPriceIsStale() external {
+        vm.startPrank(alice);
+
+        vela.depositETH{value: 10 ether}();
+
+        vm.warp(5000);
+        feed.setStale(block.timestamp - 3601);
+
+        vm.expectRevert(VelaV2.StalePrice.selector);
+        vela.borrow(1e6);
+
+        vm.stopPrank();
+    }
+
+    function test_Borrow_Revert_WhenPriceIsInvalid() external {
+        vm.startPrank(alice);
+
+        vela.depositETH{value: 10 ether}();
+
+        feed.setAnswer(0);
+
+        vm.expectRevert(VelaV2.InvalidPrice.selector);
+        vela.borrow(1e6);
+
+        vm.stopPrank();
+    }
+
+    //写到 repay 的 test。 4 月 18 凌晨 00：39。
+
+    //4月 21 中午 1 2：20 开始：
+
+    function test_Repay_HappyPath() external {
+        vm.startPrank(alice);
+        vela.depositETH{value: 10 ether}();
+        vela.borrow(10_000e6);
+        uint256 beforeRepayShares = vela.debtShares(alice);
+        uint256 beforeRepayUsdc = usdc.balanceOf(alice);
+        uint256 beforeTotalDebtShares = vela.totalDebtShares();
+        usdc.approve(address(vela), type(uint256).max);
+        vela.repay(3_000e6);
+        assertLt(vela.debtShares(alice), beforeRepayShares);
+        assertLt(vela.totalDebtShares(), beforeTotalDebtShares);
+        assertLt(usdc.balanceOf(alice), beforeRepayUsdc);
+        vm.stopPrank();
+    }
+
+    function test_Repay_Revert_WhenAmountIsZero() external {
+        vm.startPrank(alice);
+        vela.depositETH{value: 10 ether}();
+        vela.borrow(10_000e6);
+
+        vm.expectRevert(VelaV2.AmountMustBeGreaterThanZero.selector);
+        vela.repay(0);
+
+        vm.stopPrank();
+    }
+
+    function test_Repay_AllDebt_Success() external {
+        vm.startPrank(alice);
+        vela.depositETH{value: 10 ether}();
+        vela.borrow(10_000e6);
+
+        usdc.approve(address(vela), type(uint256).max);
+        vela.repay(10_000e6);
+        assertEq(vela.debtShares(alice), 0);
+        assertEq(vela.totalDebtShares(), 0);
+        assertEq(usdc.balanceOf(alice), 0);
+        vm.stopPrank();
+    }
+
+    //test_Repay_CapsToCurrentDebt_WhenAmountExceedsDebt
+    function test_Repay_CapsToCurrentDebt_WhenAmountExceedsDebt() external {
+        vm.startPrank(alice);
+        vela.depositETH{value: 10 ether}();
+        vela.borrow(10_000e6);
+        usdc.approve(address(vela), type(uint256).max);
+        vela.repay(10_000e6 + 3);
+        assertEq(vela.debtShares(alice), 0);
+        assertEq(vela.totalDebtShares(), 0);
+        assertEq(usdc.balanceOf(alice), 0);
+        vm.stopPrank();
+    }
+
+    // test_RedeemETH_AllCollateral_Success_WhenNoDebt
+
+    function test_RedeemETH_HappyPath() external {
+        vm.startPrank(alice);
+
+        vela.depositETH{value: 10 ether}();
+        vela.redeemETH(6 ether);
+
+        assertEq(vela.balanceOf(alice), 4 ether);
+        assertEq(vela.convertToAssets(vela.balanceOf(alice)), 4 ether);
+        assertEq(weth.balanceOf(address(vela)), 4 ether);
+
+        vm.stopPrank();
+    }
+
+    function test_RedeemETH_Revert_WhenAmountIsZero() external {
+        vm.prank(alice);
+        vm.expectRevert(VelaV2.AmountMustBeGreaterThanZero.selector);
+        vela.redeemETH(0);
+    }
+
+    function test_RedeemETH_Revert_WhenExceedsShareBalance() external {
+        vm.startPrank(alice);
+
+        vela.depositETH{value: 10 ether}();
+        vm.expectRevert();
+        vela.redeemETH(11 ether);
+
+        vm.stopPrank();
+    }
+
+    function test_RedeemETH_Revert_WhenHealthFactorWouldBreak() external {
+        vm.startPrank(alice);
+
+        vela.depositETH{value: 10 ether}();
+        vela.borrow(13000e6);
+        vm.expectRevert();
+        vela.redeemETH(5 ether);
+
+        vm.stopPrank();
+    }
+
+    function test_RedeemETH_AllCollateral_Success_WhenNoDebt() external {
+        vm.startPrank(alice);
+
+        vela.depositETH{value: 10 ether}();
+        vela.redeemETH(10 ether);
+
+        assertEq(vela.balanceOf(alice), 0);
+        assertEq(vela.convertToAssets(vela.balanceOf(alice)), 0 ether);
+        assertEq(weth.balanceOf(address(vela)), 0);
+
+        vm.stopPrank();
+    }
+
+    // test_Liquidate_Revert_WhenUserHasNoDebt
+    // test_Liquidate_Revert_WhenUserIsSafe
+    // test_Liquidate_HappyPath_WhenUserBecomesUnsafe
+    // test_Liquidate_ReducesDebtShares
+    // test_Liquidate_BurnsCollateralShares
+
+    function test_Liquidate_Revert_WhenUserHasNoDebt() external {
+        vm.prank(bob);
+        vm.expectRevert(VelaV2.NoDebtToLiquidate.selector);
+        vela.liquidate(alice);
+    }
+
+    function test_Liquidate_Revert_WhenUserIsSafe() external {
+        vm.startPrank(alice);
+        vela.depositETH{value: 10 ether}();
+        vela.borrow(5000e6);
+        vm.stopPrank();
+        vm.prank(bob);
+        vm.expectRevert();
+        vela.liquidate(alice);
+    }
+
+    function test_Liquidate_HappyPath_WhenUserBecomesUnsafe() external {
+        vm.startPrank(alice);
+        vela.depositETH{value: 10 ether}();
+        vela.borrow(10000e6);
+        vm.stopPrank();
+
+        uint256 beforeAliceDebtShares = vela.debtShares(alice);
+        uint256 beforeAliceShares = vela.balanceOf(alice);
+        uint256 beforeTotalDebtShares = vela.totalDebtShares();
+        uint256 beforeBobEth = bob.balance;
+
+        feed.setAnswer(int256(1000e8));
+
+        vm.startPrank(bob);
+        usdc.approve(address(vela), type(uint256).max);
+        vela.liquidate(alice);
+        vm.stopPrank();
+
+        //我要证明：价格下跌后，alice 可以被 bob 清算，而且 alice 债务和抵押都会下降
+        assertLt(vela.debtShares(alice), beforeAliceDebtShares);
+        assertLt(vela.balanceOf(alice), beforeAliceShares);
+        assertLt(vela.totalDebtShares(), beforeTotalDebtShares);
+        assertGt(bob.balance, beforeBobEth);
+    }
+}
