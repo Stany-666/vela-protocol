@@ -161,6 +161,56 @@ contract version2Test is Test {
         vela.borrow(poolBalance + 1);
     }
 
+    // Here we calculate the minimum collateral needed to avoid LTV revert,
+    // so this test also verifies decimal handling for USDC / price / WAD.
+    function test_GetBorrowRate_AboveKink() external {
+        uint256 poolUsdc = usdc.balanceOf(address(vela));
+
+        // 借走池子 91%
+        uint256 borrowAmount = (poolUsdc * 9100) / 10000; // USDC 6 decimals
+
+        // price feed 是 8 decimals，转 WAD
+        uint256 priceWad = uint256(feed.answer()) * 1e10;
+
+        // borrow USDC 6 decimals -> WAD
+        uint256 borrowWad = borrowAmount * 1e12;
+
+        // 需要的抵押 USD 价值 = borrow / maxLTV
+        uint256 requiredCollateralUsdWad = (borrowWad * 10000) /
+            vela.maxLtvBps();
+
+        // USD 价值转 ETH 数量
+        uint256 collateralEth = (requiredCollateralUsdWad * 1e18) / priceWad;
+        collateralEth += 1 ether;
+        vm.deal(alice, collateralEth);
+
+        vm.startPrank(alice);
+        vela.depositETH{value: collateralEth}();
+        vela.borrow(borrowAmount);
+        vm.stopPrank();
+
+        uint256 rate = vela.getBorrowRate();
+
+        assertGt(rate, vela.SLOPE_1());
+        assertLt(rate, vela.SLOPE_1() + vela.SLOPE_2());
+    }
+
+    function test_GetBorrowRate_BelowKink() external {
+        uint256 poolUsdc = usdc.balanceOf(address(vela));
+        uint256 borrowAmount = (poolUsdc * 5000) / 10000; // 50%, below kink
+
+        vm.startPrank(alice);
+        vm.deal(alice, 2_000 ether);
+        vela.depositETH{value: 2_000 ether}();
+        vela.borrow(borrowAmount);
+        vm.stopPrank();
+
+        uint256 rate = vela.getBorrowRate();
+
+        assertGt(rate, vela.BASE_RATE());
+        assertLt(rate, vela.SLOPE_1());
+    }
+
     //写到 repay 的 test。 4 月 18 凌晨 00：39。
 
     //4月 21 中午 1 2：20 开始：
@@ -214,6 +264,14 @@ contract version2Test is Test {
         assertEq(vela.debtShares(alice), 0);
         assertEq(vela.totalDebtShares(), 0);
         assertEq(usdc.balanceOf(alice), 0);
+        vm.stopPrank();
+    }
+
+    function test_Repay_Revert_WhenNoDebt() external {
+        vm.startPrank(alice);
+        vela.depositETH{value: 10 ether}();
+        vm.expectRevert(Vela.NoDebtToRepay.selector);
+        vela.repay(1e6);
         vm.stopPrank();
     }
 
@@ -324,6 +382,19 @@ contract version2Test is Test {
         vm.stopPrank();
         vm.prank(bob);
         vm.expectRevert();
+        vela.liquidate(alice);
+    }
+
+    function test_Liquidate_Revert_WhenBadDebtPosition() external {
+        vm.startPrank(alice);
+        vela.depositETH{value: 10 ether}();
+        vela.borrow(10000e6);
+        vm.stopPrank();
+
+        feed.setAnswer(500e8);
+
+        vm.prank(bob);
+        vm.expectRevert(Vela.BadDebtPosition.selector);
         vela.liquidate(alice);
     }
 
