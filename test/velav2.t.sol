@@ -265,6 +265,39 @@ contract version2Test is Test {
         vm.stopPrank();
     }
 
+    function test_RedeemETH_NoDebt_Success_WhenOracleIsStale() external {
+        vm.startPrank(alice);
+
+        vela.depositETH{value: 10 ether}();
+        // 让 oracle 变 stale
+        vm.warp(10_000);
+        feed.setStale(block.timestamp - 3601);
+
+        vela.redeemETH(10 ether);
+
+        assertEq(vela.balanceOf(alice), 0);
+        assertEq(vela.convertToAssets(vela.balanceOf(alice)), 0 ether);
+        assertEq(weth.balanceOf(address(vela)), 0);
+
+        vm.stopPrank();
+    }
+
+    function test_RedeemETH_NoDebt_Success_WhenOracleInvalid() external {
+        vm.startPrank(alice);
+
+        vela.depositETH{value: 10 ether}();
+        // 让 oracle 变 invalid
+        feed.setAnswer(0);
+
+        vela.redeemETH(10 ether);
+
+        assertEq(vela.balanceOf(alice), 0);
+        assertEq(vela.convertToAssets(vela.balanceOf(alice)), 0 ether);
+        assertEq(weth.balanceOf(address(vela)), 0);
+
+        vm.stopPrank();
+    }
+
     // test_Liquidate_Revert_WhenUserHasNoDebt
     // test_Liquidate_Revert_WhenUserIsSafe
     // test_Liquidate_HappyPath_WhenUserBecomesUnsafe

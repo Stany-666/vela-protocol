@@ -205,12 +205,27 @@ contract Vela is ERC4626, ReentrancyGuard {
         uint256 _vethShares
     ) external nonReentrant returns (uint256) {
         if (_vethShares == 0) revert AmountMustBeGreaterThanZero();
+
+        uint256 shareBalance = balanceOf(msg.sender);
+        if (_vethShares > shareBalance) {
+            revert InsufficientCollateral(shareBalance, _vethShares);
+        }
+        //user没有debt的情况下直接赎回,不依赖 oracle
+        if (debtShares[msg.sender] == 0) {
+            uint256 assets = convertToAssets(_vethShares);
+            _burn(msg.sender, _vethShares);
+            //在WETH中取回ETH
+            IWETH(address(asset())).withdraw(assets);
+            //转给用户
+            (bool success, ) = msg.sender.call{value: assets}("");
+            if (!success) revert ETHTransferFailed();
+            emit Redeem(msg.sender, _vethShares, assets);
+            return assets;
+        }
+
         //风控检查
         _accrueInterest();
         //看有多少
-        uint256 shareBalance = balanceOf(msg.sender);
-        if (_vethShares > shareBalance)
-            revert InsufficientCollateral(shareBalance, _vethShares);
         uint256 remainingShares = shareBalance - _vethShares;
         uint256 remainingCollateralInUsdWAD = (convertToAssets(
             remainingShares
