@@ -305,6 +305,11 @@ contract Vela is ERC4626, ReentrancyGuard {
         uint256 collateralUsdWad = _userCollateralUsdWad(_user);
         uint256 liquidationThresholdWad = (collateralUsdWad * liqThresholdBps) /
             10000;
+
+        if (currentDebtWad < liquidationThresholdWad) {
+            revert UserIsSafe(currentDebtWad, liquidationThresholdWad);
+        }
+
         uint256 repayDebtWad = (currentDebtWad * 5000) / 10000; //这次清掉多少债
         uint256 debtSharesToBurn = (repayDebtWad * WAD) / borrowIndexWad; //对应扣多少债务份额
 
@@ -315,10 +320,6 @@ contract Vela is ERC4626, ReentrancyGuard {
         uint256 collateralSharesToBurn = convertToShares(collateralToSeize);
 
         uint256 repayDebtUsdc = (repayDebtWad + 1e12 - 1) / 1e12;
-
-        if (currentDebtWad < liquidationThresholdWad) {
-            revert UserIsSafe(currentDebtWad, liquidationThresholdWad);
-        }
 
         if (collateralSharesToBurn > userShareBalance) {
             revert BadDebtPosition();
