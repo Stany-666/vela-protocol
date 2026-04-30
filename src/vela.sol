@@ -34,6 +34,7 @@ contract Vela is ERC4626, ReentrancyGuard {
     error AmountMustBeGreaterThanZero();
     error StalePrice();
     error InvalidPrice();
+    error InvalidAddress();
     error InsufficientCollateral(uint256 available, uint256 required);
     error ExceedsMaxLTV(uint256 totalDebtInUsd, uint256 maxAllowedInUsd);
     error RepayAmountExceedsDebt(uint256 amount, uint256 currentDebt);
@@ -84,6 +85,11 @@ contract Vela is ERC4626, ReentrancyGuard {
         IERC20 _usdc,
         address _priceFeed
     ) ERC4626(_weth) ERC20("Vela WETH Share", "vwETH") {
+        if (
+            address(_weth) == address(0) ||
+            address(_usdc) == address(0) ||
+            _priceFeed == address(0)
+        ) revert InvalidAddress();
         weth = _weth;
         usdcToken = _usdc;
         priceFeed = AggregatorV3Interface(_priceFeed);
