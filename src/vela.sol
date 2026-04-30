@@ -44,6 +44,7 @@ contract Vela is ERC4626, ReentrancyGuard {
     error Beyondthesafetyline();
     error NoDebtToRepay();
     error BadDebtPosition();
+    error InsufficientLiquidity();
 
     uint256 internal constant WAD = 1e18;
     uint256 internal constant SECONDS_PER_YEAR = 31_536_000;
@@ -186,6 +187,11 @@ contract Vela is ERC4626, ReentrancyGuard {
     /// @notice Borrows USDC against the sender's deposited collateral, accrues interest, and reverts if the borrow would exceed the maximum LTV.
     function borrow(uint256 usdcAmount) external nonReentrant {
         if (usdcAmount == 0) revert AmountMustBeGreaterThanZero();
+
+        //检查合约有没有足够的usdc;
+        if (usdcToken.balanceOf(address(this)) < usdcAmount) {
+            revert InsufficientLiquidity();
+        }
 
         _accrueInterest();
 

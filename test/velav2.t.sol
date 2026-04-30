@@ -154,6 +154,13 @@ contract version2Test is Test {
         vm.stopPrank();
     }
 
+    function test_Borrow_Revert_WhenNotEnoughUsdc() external {
+        uint256 poolBalance = usdc.balanceOf(address(vela));
+        vm.prank(alice);
+        vm.expectRevert(Vela.InsufficientLiquidity.selector);
+        vela.borrow(poolBalance + 1);
+    }
+
     //写到 repay 的 test。 4 月 18 凌晨 00：39。
 
     //4月 21 中午 1 2：20 开始：
