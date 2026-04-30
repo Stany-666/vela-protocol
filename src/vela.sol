@@ -171,8 +171,8 @@ contract Vela is ERC4626, ReentrancyGuard {
 
         uint256 currentAprWad = getBorrowRate();
 
-        uint256 ratePerSecondWad = currentAprWad / SECONDS_PER_YEAR; //每一秒的利息(年利息/一年的秒数);
-        uint256 factorWad = WAD + (ratePerSecondWad * dt);
+        uint256 factorWad = WAD + (currentAprWad * dt) / SECONDS_PER_YEAR;
+
         borrowIndexWad = (borrowIndexWad * factorWad) / WAD;
         lastAccrualTimestamp = block.timestamp;
     }
