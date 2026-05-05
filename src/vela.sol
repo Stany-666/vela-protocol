@@ -43,8 +43,10 @@ contract Vela is ERC4626, ReentrancyGuard {
     error ETHTransferFailed();
     error Beyondthesafetyline();
     error NoDebtToRepay();
-    error BadDebtPosition();
+    // error BadDebtPosition();
     error InsufficientLiquidity();
+    error NotBadDebtPosition();
+    error InsufficientCollateralForBonus();
 
     uint256 internal constant WAD = 1e18;
     uint256 internal constant SECONDS_PER_YEAR = 31_536_000;
@@ -69,6 +71,8 @@ contract Vela is ERC4626, ReentrancyGuard {
     IERC20 public immutable usdcToken;
     uint256 public maxLtvBps = 7500;
     uint256 public liqThresholdBps = 8000;
+    uint256 public totalBadDebtWad; //协议累计坏账金额
+    mapping(address => uint256) public badDebtWadOf; //记录每个用户的坏账
 
     event DepositETH(address indexed user, uint256 amount, uint256 shares);
     event Borrowed(address indexed user, uint256 usdcAmount);
@@ -79,6 +83,12 @@ contract Vela is ERC4626, ReentrancyGuard {
         address indexed liquidator,
         uint256 collateral,
         uint256 debtAmount
+    );
+    event BadDebtRecorded(
+        address indexed user,
+        uint256 debtWad,
+        uint256 collateralUsdWad,
+        uint256 badDebtWad
     );
 
     constructor(
@@ -301,6 +311,32 @@ contract Vela is ERC4626, ReentrancyGuard {
         emit Repay(msg.sender, actualRepayUsdc);
     }
 
+    function _handleBadDebtPosition(address _user) internal {
+        uint256 userDebtShares = debtShares[_user];
+        uint256 currentDebtWad = (userDebtShares * borrowIndexWad) / WAD;
+        uint256 collateralUsdWad = _userCollateralUsdWad(_user);
+
+        if (currentDebtWad <= collateralUsdWad) {
+            revert NotBadDebtPosition();
+        }
+
+        uint256 userShareBalance = balanceOf(_user);
+        uint256 badDebtWad = currentDebtWad - collateralUsdWad;
+        //更新状态
+        _burn(_user, userShareBalance); // 没收抵押物
+        debtShares[_user] = 0; // 债务清0
+        totalDebtShares -= userDebtShares; // 减总债务
+        totalBadDebtWad += badDebtWad; // 坏账增加
+        badDebtWadOf[_user] += badDebtWad; // 个人坏账增加
+
+        emit BadDebtRecorded(
+            _user,
+            currentDebtWad,
+            collateralUsdWad,
+            badDebtWad
+        );
+    }
+
     function liquidate(address _user) external nonReentrant {
         _accrueInterest();
 
@@ -312,8 +348,13 @@ contract Vela is ERC4626, ReentrancyGuard {
         uint256 liquidationThresholdWad = (collateralUsdWad * liqThresholdBps) /
             10000;
 
-        if (currentDebtWad < liquidationThresholdWad) {
+        if (currentDebtWad <= liquidationThresholdWad) {
             revert UserIsSafe(currentDebtWad, liquidationThresholdWad);
+        }
+
+        if (currentDebtWad > collateralUsdWad) {
+            _handleBadDebtPosition(_user);
+            return;
         }
 
         uint256 repayDebtWad = (currentDebtWad * 5000) / 10000; //这次清掉多少债
@@ -328,7 +369,7 @@ contract Vela is ERC4626, ReentrancyGuard {
         uint256 repayDebtUsdc = (repayDebtWad + 1e12 - 1) / 1e12;
 
         if (collateralSharesToBurn > userShareBalance) {
-            revert BadDebtPosition();
+            revert InsufficientCollateralForBonus();
         }
 
         _burn(_user, collateralSharesToBurn);

@@ -385,18 +385,18 @@ contract version2Test is Test {
         vela.liquidate(alice);
     }
 
-    function test_Liquidate_Revert_WhenBadDebtPosition() external {
-        vm.startPrank(alice);
-        vela.depositETH{value: 10 ether}();
-        vela.borrow(10000e6);
-        vm.stopPrank();
+    // function test_Liquidate_Revert_WhenBadDebtPosition() external {
+    //     vm.startPrank(alice);
+    //     vela.depositETH{value: 10 ether}();
+    //     vela.borrow(10000e6);
+    //     vm.stopPrank();
 
-        feed.setAnswer(500e8);
+    //     feed.setAnswer(500e8);
 
-        vm.prank(bob);
-        vm.expectRevert(Vela.BadDebtPosition.selector);
-        vela.liquidate(alice);
-    }
+    //     vm.prank(bob);
+    //     vm.expectRevert(Vela.BadDebtPosition.selector);
+    //     vela.liquidate(alice);
+    // }
 
     function test_Liquidate_HappyPath_WhenUserBecomesUnsafe() external {
         vm.startPrank(alice);
@@ -421,5 +421,22 @@ contract version2Test is Test {
         assertLt(vela.balanceOf(alice), beforeAliceShares);
         assertLt(vela.totalDebtShares(), beforeTotalDebtShares);
         assertGt(bob.balance, beforeBobEth);
+    }
+
+    function test_Liquidate_BadDebt_HandlesPosition() external {
+        vm.startPrank(alice);
+        vela.depositETH{value: 10 ether}();
+        vela.borrow(10000e6);
+        vm.stopPrank();
+
+        feed.setAnswer(500e8);
+
+        vela.liquidate(alice);
+
+        assertEq(vela.debtShares(alice), 0); // 债务清0
+        assertEq(vela.balanceOf(alice), 0); // 资产清0
+        assertGt(vela.totalBadDebtWad(), 0); // 总坏账增加;
+        assertGt(vela.badDebtWadOf(alice), 0); // 个人坏账增加;
+        assertEq(vela.totalDebtShares(), 0); //协议借款减少;
     }
 }
