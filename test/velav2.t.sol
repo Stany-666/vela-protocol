@@ -439,4 +439,43 @@ contract version2Test is Test {
         assertGt(vela.badDebtWadOf(alice), 0); // 个人坏账增加;
         assertEq(vela.totalDebtShares(), 0); //协议借款减少;
     }
+
+    function testFuzz_Borrow_NeverExceedsMaxLTV(
+        uint256 depositAmount,
+        uint256 borrowAmount
+    ) external {
+        depositAmount = bound(depositAmount, 1 ether, 100 ether);
+        uint256 priceWad = uint256(feed.answer()) * 1e10;
+        uint256 collateralUsdWad = (depositAmount * priceWad) / 1e18;
+        uint256 maxBorrowWad = (collateralUsdWad * vela.maxLtvBps()) / 10000;
+        uint256 maxBorrowUsdc = maxBorrowWad / 1e12;
+        borrowAmount = bound(borrowAmount, 1e6, maxBorrowUsdc);
+
+        vm.startPrank(alice);
+        vela.depositETH{value: depositAmount}();
+        vela.borrow(borrowAmount);
+        vm.stopPrank();
+        uint256 actualDebtWad = (vela.debtShares(alice) *
+            vela.borrowIndexWad()) / 1e18;
+
+        assertLe(actualDebtWad, maxBorrowWad);
+    }
+
+    function testFuzz_Borrow_Revert_WhenExceedsMaxLTV(
+        uint256 depositAmount,
+        uint256 borrowAmount
+    ) external {
+        depositAmount = bound(depositAmount, 1 ether, 100 ether);
+        uint256 priceWad = uint256(feed.answer()) * 1e10;
+        uint256 collateralUsdWad = (depositAmount * priceWad) / 1e18;
+        uint256 maxBorrowWad = (collateralUsdWad * vela.maxLtvBps()) / 10000;
+        uint256 maxBorrowUsdc = maxBorrowWad / 1e12;
+        borrowAmount = bound(borrowAmount, maxBorrowUsdc + 1, 1_000_000e6);
+
+        vm.startPrank(alice);
+        vela.depositETH{value: depositAmount}();
+        vm.expectRevert(Vela.Beyondthesafetyline.selector);
+        vela.borrow(borrowAmount);
+        vm.stopPrank();
+    }
 }
