@@ -409,7 +409,7 @@ contract version2Test is Test {
         uint256 beforeTotalDebtShares = vela.totalDebtShares();
         uint256 beforeBobEth = bob.balance;
 
-        feed.setAnswer(int256(1000e8));
+        feed.setAnswer(int256(1100e8));
 
         vm.startPrank(bob);
         usdc.approve(address(vela), type(uint256).max);
@@ -477,5 +477,46 @@ contract version2Test is Test {
         vm.expectRevert(Vela.Beyondthesafetyline.selector);
         vela.borrow(borrowAmount);
         vm.stopPrank();
+    }
+
+    function test_GetCloseFactorBps_Returns50Percent_WhenAboveCritical()
+        external
+    {
+        vm.startPrank(alice);
+        vela.depositETH{value: 10 ether}();
+        // 10eth = 20000usdc Ltv:15000
+        vela.borrow(10000e6);
+        vm.stopPrank();
+
+        assertEq(vela._getCloseFactorBps(alice), 5000);
+    }
+
+    function test_GetCloseFactorBps_Returns100Percent_WhenAboveCritical()
+        external
+    {
+        vm.startPrank(alice);
+        vela.depositETH{value: 10 ether}();
+        // 10eth = 20000usdc Ltv:15000
+        vela.borrow(9600e6);
+        vm.stopPrank();
+
+        feed.setAnswer(int256(1000e8));
+
+        assertEq(vela._getCloseFactorBps(alice), 10000);
+    }
+
+    function test_GetCloseFactorBps_Returns50Percent_WhenExactlyCritical()
+        external
+    {
+        vm.startPrank(alice);
+        vela.depositETH{value: 10 ether}();
+        vela.borrow(10000e6);
+        vm.stopPrank();
+        // 让 collateral value = debt / 95%
+        // 10,000 / 0.95 = 10,526.315789 USD
+        // 10 ETH price = 1,052.6315789
+        feed.setAnswer(105263157895); // 1052.63157895e8
+
+        assertEq(vela._getCloseFactorBps(alice), 5000);
     }
 }

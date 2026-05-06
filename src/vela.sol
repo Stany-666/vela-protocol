@@ -60,6 +60,7 @@ contract Vela is ERC4626, ReentrancyGuard {
     uint256 public constant OPTIMAL_UTILIZATION = 0.90e18; // 最佳利用率 (拐点)：90%
     uint256 public constant SLOPE_1 = 0.04e18; // 第一段最高利率：4%
     uint256 public constant SLOPE_2 = 0.60e18; // 第二段最高惩罚利率：60%
+    uint256 public constant CRITICAL_LTV_BPS = 9500;
 
     //删除：uint256 public aprWad; //年利率
 
@@ -337,6 +338,21 @@ contract Vela is ERC4626, ReentrancyGuard {
         );
     }
 
+    // 对比debt和collateral 来决定因子.
+    function _getCloseFactorBps(address _user) public view returns (uint256) {
+        uint256 userDebtShares = debtShares[_user];
+        uint256 currentDebtWad = (userDebtShares * borrowIndexWad) / WAD; //debt USDC
+        uint256 collateralUsdWad = _userCollateralUsdWad(_user); // asset USDC
+
+        uint256 boundaryLine = (collateralUsdWad * CRITICAL_LTV_BPS) / 10000;
+
+        if (currentDebtWad <= boundaryLine) {
+            return 5000;
+        }
+
+        return 10000;
+    }
+
     function liquidate(address _user) external nonReentrant {
         _accrueInterest();
 
@@ -357,7 +373,8 @@ contract Vela is ERC4626, ReentrancyGuard {
             return;
         }
 
-        uint256 repayDebtWad = (currentDebtWad * 5000) / 10000; //这次清掉多少债
+        uint256 repayDebtWad = (currentDebtWad * _getCloseFactorBps(_user)) /
+            10000; //这次清掉多少债
         uint256 debtSharesToBurn = (repayDebtWad * WAD) / borrowIndexWad; //对应扣多少债务份额
 
         uint256 baseCollateral = (repayDebtWad * WAD) / _getEthPriceWad();
