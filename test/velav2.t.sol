@@ -519,4 +519,27 @@ contract version2Test is Test {
 
         assertEq(vela._getCloseFactorBps(alice), 5000);
     }
+
+    function test_Liquidate_CapsRepay_WhenBonusWouldExceedCollateral()
+        external
+    {
+        vm.startPrank(alice);
+        vela.depositETH{value: 10 ether}();
+        vela.borrow(10_000e6);
+        vm.stopPrank();
+        //现在的状态是 资产=10*2000=20000
+        feed.setAnswer(1000e8);
+        //价格下跌, 资产=10*10000=10000
+        //判断:repayDebtWad=maxRepayWithBonusWad;
+        uint256 preDebtShares = vela.debtShares(alice);
+        uint256 preCollateral = vela.balanceOf(alice);
+        uint256 preTotalDebtShares = vela.totalDebtShares();
+        vm.prank(bob);
+        vela.liquidate(alice);
+
+        assertGt(vela.debtShares(alice), 0);
+        assertLt(vela.debtShares(alice), preDebtShares);
+        assertLt(vela.balanceOf(alice), preCollateral);
+        assertLt(vela.totalDebtShares(), preTotalDebtShares);
+    }
 }

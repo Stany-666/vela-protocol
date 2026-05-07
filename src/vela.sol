@@ -141,6 +141,10 @@ contract Vela is ERC4626, ReentrancyGuard {
         return usdcAmount * 1e12;
     }
 
+    function _min(uint256 a, uint256 b) internal pure returns (uint256) {
+        return a < b ? a : b;
+    }
+
     function _userCollateralUsdWad(
         address user
     ) internal view returns (uint256) {
@@ -353,6 +357,24 @@ contract Vela is ERC4626, ReentrancyGuard {
         return 10000;
     }
 
+    function _executeLiquidation(
+        address user,
+        uint256 collateralSharesToBurn,
+        uint256 repayDebtUsdc,
+        uint256 collateralToSeize,
+        uint256 debtSharesToBurn
+    ) internal {
+        _burn(user, collateralSharesToBurn);
+        usdcToken.safeTransferFrom(msg.sender, address(this), repayDebtUsdc);
+
+        weth.withdraw(collateralToSeize);
+        (bool success, ) = msg.sender.call{value: collateralToSeize}("");
+        if (!success) revert ETHTransferFailed();
+
+        debtShares[user] -= debtSharesToBurn;
+        totalDebtShares -= debtSharesToBurn;
+    }
+
     function liquidate(address _user) external nonReentrant {
         _accrueInterest();
 
@@ -373,8 +395,12 @@ contract Vela is ERC4626, ReentrancyGuard {
             return;
         }
 
-        uint256 repayDebtWad = (currentDebtWad * _getCloseFactorBps(_user)) /
-            10000; //这次清掉多少债
+        uint256 targetRepayDebtWad = (currentDebtWad *
+            _getCloseFactorBps(_user)) / 10000; //根据因子这次清掉多少债
+        uint256 maxRepayWithBonusWad = (collateralUsdWad * WAD) /
+            (WAD + LIQUIDATION_BONUS); // 最高能够清多少,加上bonus不能超asset;
+        uint256 repayDebtWad = _min(targetRepayDebtWad, maxRepayWithBonusWad);
+
         uint256 debtSharesToBurn = (repayDebtWad * WAD) / borrowIndexWad; //对应扣多少债务份额
 
         uint256 baseCollateral = (repayDebtWad * WAD) / _getEthPriceWad();
@@ -389,15 +415,22 @@ contract Vela is ERC4626, ReentrancyGuard {
             revert InsufficientCollateralForBonus();
         }
 
-        _burn(_user, collateralSharesToBurn);
-        usdcToken.safeTransferFrom(msg.sender, address(this), repayDebtUsdc);
+        _executeLiquidation(
+            _user,
+            collateralSharesToBurn,
+            repayDebtUsdc,
+            collateralToSeize,
+            debtSharesToBurn
+        );
+        // _burn(_user, collateralSharesToBurn);
+        // usdcToken.safeTransferFrom(msg.sender, address(this), repayDebtUsdc);
 
-        weth.withdraw(collateralToSeize);
-        (bool success, ) = msg.sender.call{value: collateralToSeize}("");
-        if (!success) revert ETHTransferFailed();
+        // weth.withdraw(collateralToSeize);
+        // (bool success, ) = msg.sender.call{value: collateralToSeize}("");
+        // if (!success) revert ETHTransferFailed();
 
-        debtShares[_user] -= debtSharesToBurn;
-        totalDebtShares -= debtSharesToBurn;
+        // debtShares[_user] -= debtSharesToBurn;
+        // totalDebtShares -= debtSharesToBurn;
 
         emit Liquidated(_user, msg.sender, collateralToSeize, repayDebtUsdc);
     }
