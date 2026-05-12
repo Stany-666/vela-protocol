@@ -422,16 +422,7 @@ contract Vela is ERC4626, ReentrancyGuard {
             collateralToSeize,
             debtSharesToBurn
         );
-        // _burn(_user, collateralSharesToBurn);
-        // usdcToken.safeTransferFrom(msg.sender, address(this), repayDebtUsdc);
-
-        // weth.withdraw(collateralToSeize);
-        // (bool success, ) = msg.sender.call{value: collateralToSeize}("");
-        // if (!success) revert ETHTransferFailed();
-
-        // debtShares[_user] -= debtSharesToBurn;
-        // totalDebtShares -= debtSharesToBurn;
-
+       
         emit Liquidated(_user, msg.sender, collateralToSeize, repayDebtUsdc);
     }
 }
